@@ -1,0 +1,26 @@
+services:
+  ultimate-recording:
+    image: nirvana777/ultimate-recording:latest
+    user: "99:100"                      # Unraid nobody:users
+    ports: ["8100:8100"]
+    volumes:
+      - /mnt/cache/appdata/ultimate-recording/timeshift:/timeshift   # SSD/Cache
+      - /mnt/user/recordings:/recordings                             # Array-Share
+      - /mnt/user/appdata/ultimate-recording/config:/config
+    environment:
+      UR_BACKEND_URL: http://backend:8080
+      UR_PUBLIC_URL: http://<tailscale-name>:8100      # so erreichen Clients den Dienst
+      UR_CORS_ORIGINS: http://<ui-host>:<ui-port>       # Origin der Ultimate UI
+      UR_TIMESHIFT_DEFAULT_WINDOW_S: "7200"             # Obergrenze je Session
+      UR_TIMESHIFT_MAX_SESSIONS: "3"
+      UR_TIMESHIFT_MAX_BYTES: 40GB
+      UR_TIMESHIFT_GRACE_S: "300"
+      UR_CONVERTER_TOKEN: change-me                     # = MPEGTS_AUTH_TOKEN des hls-converter
+      UR_CATCHUP_DELAY_S: "120"
+      UR_CATCHUP_POLL_S: "60"
+      UR_PADDING_START_S: "120"                          # Vor-/Nachlauf nur bei live
+      UR_PADDING_END_S: "300"
+      UR_MAX_PARALLEL_CAPTURES: "2"
+      TZ: Europe/Vienna                                  # bestimmt die Zeit in den Dateinamen
+      # UR_DEBUG_DUMP_DIR: /config/dump                  # Master/MPD des Origin zur Analyse (Tokens geschwärzt)
+    restart: unless-stopped

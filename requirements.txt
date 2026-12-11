@@ -1,0 +1,8 @@
+# Laufzeit, exakt gepinnt (Stand 2026-12-11, im Sandbox-Lauf getestet)
+fastapi==0.167.0
+starlette==1.10.0
+uvicorn==0.56.0
+aiohttp==3.14.5
+pydantic==2.14.4
+pydantic-settings==2.16.4
+m3u8==6.0.0
