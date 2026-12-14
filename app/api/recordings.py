@@ -21,14 +21,18 @@ class CreateTimer(BaseModel):
     padding_start: int | None = None   # Sekunden, nur live; None = Standard
     padding_end: int | None = None
     catchup_enabled: bool | None = None  # False, wenn die EPG die Sendung nicht für Catchup freigibt
+    thumbnail: str | None = None       # optional: Bild-URL (http/https) der Sendung, wird nur gespeichert und ausgeliefert
 
 
 async def create_from(body: CreateTimer, request: Request, response: Response) -> dict:
     mgr = request.app.state.recordings
+    thumbnail = (body.thumbnail or "").strip() or None
+    if thumbnail and (len(thumbnail) > 2048 or not thumbnail.lower().startswith(("http://", "https://"))):
+        raise ApiError(422, "invalid_thumbnail", "thumbnail muss eine http(s)-URL (max. 2048 Zeichen) sein")
     row, created = await mgr.create(
         body.provider, body.channel_id, body.start, body.end, country=body.country, epg_id=body.epg_id,
         epg_event_id=body.epg_event_id, ultimate_epg_id=body.ultimate_epg_id, title=body.title, mode=body.mode,
-        padding_start=body.padding_start, padding_end=body.padding_end, catchup_enabled=body.catchup_enabled)
+        padding_start=body.padding_start, padding_end=body.padding_end, catchup_enabled=body.catchup_enabled, thumbnail=thumbnail)
     response.status_code = 201 if created else 200
     return mgr.view(row)
 

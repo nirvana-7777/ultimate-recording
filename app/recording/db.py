@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS recordings (
     created REAL NOT NULL, updated REAL NOT NULL, finished REAL,
     requested_mode TEXT, padding_start INTEGER NOT NULL DEFAULT 0, padding_end INTEGER NOT NULL DEFAULT 0,
     epg_event_id TEXT, ultimate_epg_id TEXT,
-    parts INTEGER NOT NULL DEFAULT 0, gaps TEXT, captured_from REAL, captured_to REAL
+    parts INTEGER NOT NULL DEFAULT 0, gaps TEXT, captured_from REAL, captured_to REAL,
+    thumbnail TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_rec_status ON recordings(status);
 """
@@ -26,13 +27,14 @@ CREATE INDEX IF NOT EXISTS idx_rec_status ON recordings(status);
 COLUMNS = ("provider", "channel_id", "country", "epg_id", "title", "start_ts", "end_ts",
            "mode", "status", "reason", "path", "size", "attempts", "window_s", "finished",
            "requested_mode", "padding_start", "padding_end", "epg_event_id", "ultimate_epg_id",
-           "parts", "gaps", "captured_from", "captured_to")
+           "parts", "gaps", "captured_from", "captured_to", "thumbnail")
 
 # Spalten, die M3 zu einer bestehenden M2-Datenbank hinzufügt
 MIGRATIONS = {
     "requested_mode": "TEXT", "padding_start": "INTEGER NOT NULL DEFAULT 0",
     "padding_end": "INTEGER NOT NULL DEFAULT 0", "epg_event_id": "TEXT", "ultimate_epg_id": "TEXT",
     "parts": "INTEGER NOT NULL DEFAULT 0", "gaps": "TEXT", "captured_from": "REAL", "captured_to": "REAL",
+    "thumbnail": "TEXT",
 }
 
 

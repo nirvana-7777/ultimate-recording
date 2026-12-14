@@ -26,6 +26,9 @@ nach `/recordings/<provider>/<kanal>/<datum_zeit>_<titel>.ts` (+ `.json`). Ein e
 Catchup-Fenster passt, sonst live. `catchup` und `live` erzwingen den Modus. Vor-/Nachlauf (`padding_start`/`padding_end`,
 Standard `UR_PADDING_*`) gibt es nur bei live.
 
+**Bild:** `thumbnail` (optional, http/https-URL der Sendung) wird nur gespeichert und in `/timers` und `/recordings` als
+`thumbnail` ausgeliefert; der Dienst lädt das Bild nicht selbst. Ohne Angabe ist es `null`.
+
 **Catchup:** wartet bis Sendungsende + `UR_CATCHUP_DELAY_S`, versucht es dann alle `UR_CATCHUP_POLL_S` Sekunden bis zur Frist
 `start + Fenster − UR_CATCHUP_SAFETY_S`.
 

@@ -223,3 +223,26 @@ async def test_scheduled_and_unfinished_jobs_survive_restart(env):
     late = mgr.db.get("late01")
     assert late["status"] == "failed" and late["reason"].startswith("missed")
     assert valid_ts(Path(mgr.db.get("run01")["path"]))
+
+
+async def test_thumbnail_is_stored_and_returned(env):
+    env.origin.add_hls("c1")
+    n = t0()
+    r = await make(env, n + 3600, n + 5400, thumbnail="https://img.example/show.jpg")
+    assert r.status_code == 201 and r.json()["thumbnail"] == "https://img.example/show.jpg"
+    rid = r.json()["id"]
+    assert (await status(env, rid))["thumbnail"] == "https://img.example/show.jpg"
+    listed = (await env.client.get("/api/v1/recordings")).json()
+    assert [x["thumbnail"] for x in listed] == ["https://img.example/show.jpg"]
+    env.origin.add_hls("c2")
+    r = await make(env, n + 7200, n + 9000, channel="c2")
+    assert r.status_code == 201 and r.json()["thumbnail"] is None
+
+
+async def test_thumbnail_must_be_http_url(env):
+    env.origin.add_hls("c1")
+    n = t0()
+    for bad in ("javascript:alert(1)", "/local/path.jpg", "x" * 2100):
+        r = await make(env, n + 3600, n + 5400, thumbnail=bad)
+        assert (r.status_code, r.json()["error"]["code"]) == (422, "invalid_thumbnail")
+    assert (await env.client.get("/api/v1/timers")).json() == []

@@ -157,7 +157,7 @@ class RecordingManager:
             "mode": row["mode"], "requested_mode": row["requested_mode"] or row["mode"],
             "provider": row["provider"], "channel_id": row["channel_id"], "epg_id": row["epg_id"],
             "epg_event_id": row["epg_event_id"], "ultimate_epg_id": row["ultimate_epg_id"],
-            "title": row["title"], "start": row["start_ts"], "end": row["end_ts"],
+            "title": row["title"], "thumbnail": row["thumbnail"], "start": row["start_ts"], "end": row["end_ts"],
             "padding_start": row["padding_start"], "padding_end": row["padding_end"],
             "path": rel, "size": row["size"], "attempts": row["attempts"],
             "parts": row["parts"], "gaps": json.loads(row["gaps"]) if row["gaps"] else [],
@@ -254,7 +254,8 @@ class RecordingManager:
     async def create(self, provider: str, channel_id: str, start: int, end: int, *, country: str | None = None,
                      epg_id: str | None = None, epg_event_id: str | None = None, ultimate_epg_id: str | None = None,
                      title: str | None = None, mode: str = "auto", padding_start: int | None = None,
-                     padding_end: int | None = None, catchup_enabled: bool | None = None) -> tuple[dict, bool]:
+                     padding_end: int | None = None, catchup_enabled: bool | None = None,
+                     thumbnail: str | None = None) -> tuple[dict, bool]:
         if end > start:
             existing = self.db.find(provider, channel_id, start, end)
             if existing:
@@ -267,7 +268,7 @@ class RecordingManager:
         self.db.insert({
             "id": rid, "provider": provider, "channel_id": str(channel_id), "country": country,
             "epg_id": epg_id, "epg_event_id": epg_event_id, "ultimate_epg_id": ultimate_epg_id,
-            "title": title or "Aufnahme", "start_ts": start, "end_ts": end, "mode": plan.mode,
+            "title": title or "Aufnahme", "thumbnail": thumbnail, "start_ts": start, "end_ts": end, "mode": plan.mode,
             "requested_mode": plan.requested, "padding_start": plan.padding_start, "padding_end": plan.padding_end,
             "status": "scheduled" if plan.mode == "live" else "waiting_catchup", "window_s": plan.window_s})
         self._spawn(rid)
