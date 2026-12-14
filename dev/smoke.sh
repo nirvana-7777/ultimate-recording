@@ -43,6 +43,12 @@ curl -s $API/recordings/$RID; echo
 F=$(find "$TMP/rec" -name '*.ts' | head -1); echo "Datei: $F ($(stat -c %s "$F" 2>/dev/null) Bytes)"
 ffprobe -v error -show_entries stream=index,codec_type,codec_name:stream_tags=language -show_entries format=duration -of compact "$F"
 echo "--- Dekodieren der Aufnahme"; ffmpeg -v warning -i "$F" -f null - && echo DECODE_OK
+echo "--- Byte-Range-Index (Web-Wiedergabe): Playlist, Dauer, Seek"
+IDX=$API/recordings/$RID/index.m3u8
+curl -s $IDX | head -12
+ffprobe -v error -show_entries format=duration -of csv=p=0 "$IDX" | sed 's/^/Dauer laut Index: /'
+ffprobe -v error -show_entries format=duration -of csv=p=0 "$F" | sed 's/^/Dauer der Datei:  /'
+ffmpeg -v warning -ss 30 -i "$IDX" -t 4 -f null - && echo SEEK_DECODE_OK
 echo "=== Live-Capture mit Vor-/Nachlauf (M3): Timer -> Fake-Converter (ffmpeg, Live-HLS) -> /recordings"
 NOW=$(date +%s)
 T=$(curl -s -XPOST $API/timers -H 'content-type: application/json' \

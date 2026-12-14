@@ -21,6 +21,8 @@ services:
       UR_PADDING_START_S: "120"                          # Vor-/Nachlauf nur bei live
       UR_PADDING_END_S: "300"
       UR_MAX_PARALLEL_CAPTURES: "2"
+      UR_FAILED_KEEP_DAYS: "7"
+      UR_RECORDINGS_KEEP_DAYS: "0"                       # 0 = Aufnahmen nie automatisch löschen
       TZ: Europe/Vienna                                  # bestimmt die Zeit in den Dateinamen
       # UR_DEBUG_DUMP_DIR: /config/dump                  # Master/MPD des Origin zur Analyse (Tokens geschwärzt)
     restart: unless-stopped

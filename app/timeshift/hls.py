@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 import m3u8
 
 from ..errors import ApiError
+from ..metrics import METRICS
 from .session import Segment, Session
 
 
@@ -174,6 +175,7 @@ class HlsMirror:
                 if isinstance(data, asyncio.CancelledError):
                     raise data
                 s.segments_skipped += 1
+                METRICS.inc("ur_segments_skipped_total", fmt="hls")
                 discont = True
                 continue
             n = tr.next_n
@@ -183,6 +185,7 @@ class HlsMirror:
                           init_id=(tr.init_uris.index(sg.init_section.absolute_uri)
                                    if sg.init_section else None))
             seg.size = await s.store.write(s.id, tr.id, seg.filename, data)
+            METRICS.inc("ur_segments_mirrored_total", fmt="hls")
             tr.segments.append(seg)
             discont = False
         tr.pending_discont = discont

@@ -175,6 +175,7 @@ class FakeConverter:
         self.active = 0
         self.max_active = 0
         self.packets = 800
+        self.body: bytes | None = None             # wenn gesetzt, liefert "ok" im Catchup diese Bytes
 
     def app(self) -> web.Application:
         app = web.Application()
@@ -219,7 +220,7 @@ class FakeConverter:
                 await resp.write(ts_packets(100))
                 request.transport.abort()
                 return resp
-            data = ts_packets(self.packets)
+            data = self.body if self.body is not None else ts_packets(self.packets)
             step = 188 * 50
             for i in range(0, len(data), step):
                 await resp.write(data[i:i + step])

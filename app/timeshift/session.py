@@ -9,6 +9,7 @@ from pathlib import Path
 from ..backend_client import BackendClient, OriginInfo
 from ..config import Settings
 from ..errors import ApiError
+from ..metrics import METRICS
 from .fetch import FetchError, Fetcher
 from .store import Store
 
@@ -107,6 +108,7 @@ class Session:
     def fail(self, message: str) -> None:
         if self.state != "failed":
             log.error("session %s failed: %s", self.id, message)
+            METRICS.inc("ur_sessions_failed_total")
         self.state = "failed"
         self.error = message
 
@@ -122,6 +124,7 @@ class Session:
                 self.fail(f"{e.code}: {e.message}")
                 return
             except FetchError as e:
+                METRICS.inc("ur_origin_errors_total")
                 if e.status in (401, 403):
                     await self.refresh_origin()
                 failing_since = failing_since or self.clock()

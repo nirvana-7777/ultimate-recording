@@ -53,6 +53,10 @@ class Settings(BaseSettings):
     live_stall_s: float = 30.0                # Stream ohne Bytes gilt als abgerissen
     recording_retries: int = 3                # Versuche bei abgebrochenem Download
     converter_read_timeout_s: float = 60.0
+    # Aufräumen (M5)
+    failed_keep_days: int = 7                 # fehlgeschlagene Einträge nach so vielen Tagen löschen (0 = nie)
+    recordings_keep_days: int = 0             # fertige Aufnahmen samt Dateien löschen (0 = nie)
+    housekeeping_interval_s: float = 3600.0
     min_free_bytes: int = parse_size("2GB")
 
     cors_origins: str = ""

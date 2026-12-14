@@ -8,6 +8,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import shutil
 import time
 import uuid
@@ -22,6 +23,8 @@ from ..config import Settings
 from ..errors import ApiError
 from .db import RecordingDb
 from .naming import recording_path
+from ..metrics import METRICS
+from .tsindex import NotIndexable, build_index, render_playlist
 
 log = logging.getLogger("ur.recording")
 
@@ -98,21 +101,35 @@ class RecordingManager:
         self.clock = clock
         self._tasks: dict[str, asyncio.Task] = {}
         self._stop: dict[str, asyncio.Event] = {}
+        self._index_locks: dict[str, asyncio.Lock] = {}
+        self._housekeeper: asyncio.Task | None = None
         self._slots = asyncio.Semaphore(settings.max_parallel_recordings)
         self._capture_slots = asyncio.Semaphore(max(1, settings.max_parallel_captures))
 
     # ---- Lebenszyklus ---------------------------------------------------
     async def start(self) -> None:
-        """Nach einem Neustart offene Jobs fortsetzen. Halbe Downloads und Teilaufnahmen werden verworfen."""
+        """Nach einem Neustart offene Jobs fortsetzen.
+
+        Live-Aufnahmen mit gültigen Teildateien setzen die Aufnahme fort (die Lücke wird vermerkt),
+        halbe Catchup-Downloads werden verworfen und neu gestartet.
+        """
         for row in self.db.list():
             if row["status"] not in ACTIVE:
                 continue
-            self._remove_parts(row)
-            fresh = "scheduled" if row["mode"] == "live" else "waiting_catchup"
-            self.db.update(row["id"], status=fresh, parts=0, gaps=None)
+            if row["mode"] == "live" and row["status"] in ("recording", "finalizing") and self._existing_parts(row):
+                self.db.update(row["id"], status="scheduled")
+            else:
+                self._remove_parts(row)
+                fresh = "scheduled" if row["mode"] == "live" else "waiting_catchup"
+                self.db.update(row["id"], status=fresh, parts=0, gaps=None)
             self._spawn(row["id"])
+        await self.sweep(min_age_s=0)
+        self._housekeeper = asyncio.create_task(self._housekeeping_loop(), name="housekeeping")
 
     async def shutdown(self) -> None:
+        if self._housekeeper:
+            self._housekeeper.cancel()
+            await asyncio.gather(self._housekeeper, return_exceptions=True)
         tasks = list(self._tasks.values())
         for t in tasks:
             t.cancel()
@@ -290,6 +307,7 @@ class RecordingManager:
             p = Path(row["path"])
             p.unlink(missing_ok=True)
             p.with_suffix(".json").unlink(missing_ok=True)
+            p.with_suffix(".m3u8").unlink(missing_ok=True)
 
     def _final_path(self, rid: str, row: dict) -> Path:
         if row.get("path"):
@@ -319,6 +337,7 @@ class RecordingManager:
         log.warning("recording %s fehlgeschlagen: %s: %s", rid, code, message)
         row = self.db.get(rid)
         if row:
+            METRICS.inc("ur_recordings_finished_total", mode=row["mode"], status="failed")
             self._remove_parts(row)
             self.db.update(rid, status="failed", reason=f"{code}: {message}", finished=self.clock())
 
@@ -413,10 +432,10 @@ class RecordingManager:
             part.unlink(missing_ok=True)
             raise Truncated(f"Datei ist kein vollständiger MPEG-TS-Stream ({size} Bytes)")
         os.replace(part, final)
-        self._finish(rid, row, final, size, attempts=attempts, parts=1, gaps=[], started=None, ended=None)
+        await self._finish(rid, row, final, size, attempts=attempts, parts=1, gaps=[], started=None, ended=None)
 
-    def _finish(self, rid: str, row: dict, final: Path, size: int, *, attempts: int, parts: int,
-                gaps: list, started: float | None, ended: float | None, note: str | None = None) -> None:
+    async def _finish(self, rid: str, row: dict, final: Path, size: int, *, attempts: int, parts: int,
+                      gaps: list, started: float | None, ended: float | None, note: str | None = None) -> None:
         sidecar = {"id": rid, "title": row["title"], "provider": row["provider"], "channel_id": row["channel_id"],
                    "epg_id": row["epg_id"], "epg_event_id": row["epg_event_id"], "ultimate_epg_id": row["ultimate_epg_id"],
                    "start": row["start_ts"], "end": row["end_ts"], "mode": row["mode"],
@@ -426,7 +445,90 @@ class RecordingManager:
         final.with_suffix(".json").write_text(json.dumps(sidecar, indent=2, ensure_ascii=False))
         self.db.update(rid, status="done", size=size, reason=note, finished=self.clock(), parts=parts,
                        gaps=json.dumps(gaps) if gaps else None, captured_from=started, captured_to=ended)
+        await self._index_quietly(final)
+        METRICS.inc("ur_recordings_finished_total", mode=row["mode"], status="done")
+        METRICS.inc("ur_recorded_bytes_total", size, mode=row["mode"])
         log.info("recording %s fertig: %s (%d Bytes, %d Teile)", rid, final, size, parts)
+
+    # ---- Aufräumen ------------------------------------------------------
+    async def _housekeeping_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.s.housekeeping_interval_s)
+            try:
+                await self.sweep()
+            except Exception:
+                log.exception("housekeeping")
+
+    async def sweep(self, min_age_s: float = 600) -> dict:
+        """Alte Fehlschläge (und optional alte Aufnahmen) entfernen, verwaiste .part-Dateien löschen."""
+        now = self.clock()
+        removed = {"failed": 0, "recordings": 0, "orphans": 0}
+        for row in self.db.list():
+            age = now - (row["finished"] or now)
+            if row["status"] == "failed" and self.s.failed_keep_days > 0 and age > self.s.failed_keep_days * 86400:
+                self._remove_parts(row)
+                self.db.delete(row["id"])
+                removed["failed"] += 1
+            elif row["status"] == "done" and self.s.recordings_keep_days > 0 and age > self.s.recordings_keep_days * 86400:
+                self._remove_files(row)
+                self.db.delete(row["id"])
+                removed["recordings"] += 1
+        active = [r["path"] + ".part" for r in self.db.list() if r["status"] in ACTIVE and r["path"]]
+        base = self.s.recordings_dir
+        if base.exists():
+            for f in base.rglob("*.part*"):
+                try:
+                    if f.is_file() and not any(str(f).startswith(a) for a in active) and now - f.stat().st_mtime >= min_age_s:
+                        f.unlink()
+                        removed["orphans"] += 1
+                except OSError:
+                    pass
+        if any(removed.values()):
+            log.info("housekeeping: %s", removed)
+        return removed
+
+    # ---- Byte-Range-Index (Web-Wiedergabe) ------------------------------
+    @staticmethod
+    def _index_path(final: Path) -> Path:
+        return final.with_suffix(".m3u8")
+
+    def _write_index(self, final: Path) -> str:
+        text = render_playlist(build_index(final), uri="file.ts")
+        tmp = self._index_path(final).with_suffix(".m3u8.tmp")
+        tmp.write_text(text)
+        os.replace(tmp, self._index_path(final))
+        return text
+
+    async def _index_quietly(self, final: Path) -> None:
+        """Beim Fertigstellen den Index bauen. Scheitert das, bleibt die Aufnahme trotzdem gültig."""
+        try:
+            await asyncio.to_thread(self._write_index, final)
+        except NotIndexable as e:
+            log.info("kein Byte-Range-Index für %s: %s", final.name, e)
+        except Exception:
+            log.warning("Index für %s fehlgeschlagen", final.name, exc_info=True)
+
+    async def index_playlist(self, rid: str) -> str:
+        """HLS-VOD-Playlist mit Byte-Ranges über die .ts-Datei; fehlt sie, wird sie jetzt gebaut."""
+        row = self.get(rid)
+        if row["status"] != "done" or not row["path"]:
+            raise ApiError(409, "recording_not_ready", f"Status ist {row['status']}")
+        final = Path(row["path"])
+        idx = self._index_path(final)
+        try:
+            if idx.exists() and idx.stat().st_mtime >= final.stat().st_mtime:
+                return idx.read_text()
+            lock = self._index_locks.setdefault(rid, asyncio.Lock())
+            async with lock:
+                if idx.exists() and idx.stat().st_mtime >= final.stat().st_mtime:
+                    return idx.read_text()
+                return await asyncio.to_thread(self._write_index, final)
+        except NotIndexable as e:
+            raise ApiError(409, "not_indexable", str(e)) from e
+        except FileNotFoundError as e:
+            raise ApiError(404, "file_missing", "Aufnahmedatei fehlt") from e
+        finally:
+            self._index_locks.pop(rid, None)
 
     # ---- Live-Capture ---------------------------------------------------
     async def _run_live(self, rid: str) -> None:
@@ -434,8 +536,18 @@ class RecordingManager:
         begin = row["start_ts"] - row["padding_start"]
         stop_at = row["end_ts"] + row["padding_end"]
         await self._sleep_until(begin)
+        existing = self._existing_parts(row)
         if self.clock() >= stop_at:
-            self._fail(rid, "missed", "Aufnahmefenster verpasst (Dienst war nicht aktiv)")
+            if existing:                                  # Dienst war beim Ende nicht aktiv: behalten, was da ist
+                final = Path(row["path"])
+                gap = {"from": existing[-1].stat().st_mtime, "to": self.clock()}
+                total = await asyncio.to_thread(self._concat, existing, final)
+                await self._finish(rid, row, final, total, attempts=row["attempts"], parts=len(existing), gaps=[gap],
+                                   started=row.get("captured_from"), ended=self.clock(),
+                                   note="unvollständig: Dienst war beim Ende der Aufnahme nicht aktiv")
+                self._remove_parts(row)
+            else:
+                self._fail(rid, "missed", "Aufnahmefenster verpasst (Dienst war nicht aktiv)")
             return
         url, last_error = None, ""
         while url is None:                                # Backend kurz nicht erreichbar: bis zum Ende erneut
@@ -454,7 +566,7 @@ class RecordingManager:
                     return
                 await asyncio.sleep(min(5.0, self.s.live_reconnect_s))
         async with self._capture_slots:
-            await self._capture(rid, row, url, stop_at)
+            await self._capture(rid, row, url, stop_at, existing)
 
     async def _stream_into(self, r: aiohttp.ClientResponse, f, stop_at: float, stop_evt: asyncio.Event) -> tuple[int, str]:
         """Liest, bis die Aufnahme enden soll, der Stream endet oder stockt. -> (Bytes, Grund)"""
@@ -484,7 +596,33 @@ class RecordingManager:
             os.truncate(part, keep)
         return keep
 
-    async def _capture(self, rid: str, row: dict, url: str, stop_at: float) -> None:
+    def _existing_parts(self, row: dict) -> list[Path]:
+        """Gültige Teildateien einer früheren Aufnahme (.part0, .part1, ...), nach Nummer sortiert."""
+        if not row.get("path"):
+            return []
+        final = Path(row["path"])
+        found = []
+        for f in final.parent.glob(final.name + ".part*"):
+            m = re.fullmatch(r"\.part(\d+)", f.name[len(final.name):])
+            if m:
+                found.append((int(m.group(1)), f))
+        parts = []
+        for _, f in sorted(found):
+            ok = False
+            try:
+                if f.stat().st_size >= TS_PACKET:
+                    self._trim_to_packets(f)
+                    with open(f, "rb") as fh:
+                        ok = fh.read(1) == b"\x47"
+            except OSError:
+                ok = False
+            if ok:
+                parts.append(f)
+            else:
+                f.unlink(missing_ok=True)
+        return parts
+
+    async def _capture(self, rid: str, row: dict, url: str, stop_at: float, existing: list[Path] | None = None) -> None:
         try:
             self._check_space()
         except Permanent as e:
@@ -493,20 +631,22 @@ class RecordingManager:
         final = self._final_path(rid, row)
         final.parent.mkdir(parents=True, exist_ok=True)
         stop_evt = self._stop.get(rid) or asyncio.Event()
-        self.db.update(rid, status="recording", path=str(final), reason=None)
-        parts: list[Path] = []
-        gaps: list[dict] = []
-        started = self.clock()
-        last_data = started
-        lost_at: float | None = None
+        parts: list[Path] = list(existing or [])
+        gaps: list[dict] = json.loads(row["gaps"]) if row.get("gaps") else []
+        seq = max([int(p.name.rsplit(".part", 1)[1]) for p in parts], default=-1) + 1
+        started = row.get("captured_from") or self.clock()
+        self.db.update(rid, status="recording", path=str(final), reason=None, captured_from=started, parts=len(parts))
+        last_data = self.clock()
+        lost_at: float | None = parts[-1].stat().st_mtime if parts else None     # Neustart: Lücke ab dem letzten Byte
         last_error = ""
-        attempts = 0
+        attempts = row["attempts"]
         timeout = aiohttp.ClientTimeout(total=None, connect=15, sock_read=self.s.converter_read_timeout_s)
         try:
             while self.clock() < stop_at and not stop_evt.is_set():
                 if self.clock() - last_data > self.s.live_giveup_s:
                     break
-                part = Path(f"{final}.part{len(parts)}")
+                part = Path(f"{final}.part{seq}")
+                seq += 1
                 reason, size = "error", 0
                 try:
                     attempts += 1
@@ -542,7 +682,8 @@ class RecordingManager:
                     break
                 if lost_at is None and parts:
                     lost_at = self.clock()
-                self.db.update(rid, attempts=attempts, parts=len(parts), reason=last_error or reason)
+                self.db.update(rid, attempts=attempts, parts=len(parts), gaps=json.dumps(gaps) if gaps else None,
+                               reason=last_error or reason)
                 await asyncio.sleep(self.s.live_reconnect_s)
             ended = self.clock()
             if not parts:
@@ -555,13 +696,14 @@ class RecordingManager:
                 note = f"unvollständig: Stream endete vorzeitig ({last_error or 'keine Daten'})"
             elif gaps:
                 note = f"{len(gaps)} Unterbrechung(en)"
-            self._finish(rid, row, final, total, attempts=attempts, parts=len(parts), gaps=gaps,
-                         started=started, ended=ended, note=note)
+            await self._finish(rid, row, final, total, attempts=attempts, parts=len(parts), gaps=gaps,
+                               started=started, ended=ended, note=note)
         except asyncio.CancelledError:
             raise
         finally:
-            for p in Path(final).parent.glob(final.name + ".part*"):
-                p.unlink(missing_ok=True)
+            if self.db.get(rid) and self.db.get(rid)["status"] == "done":
+                for p in Path(final).parent.glob(final.name + ".part*"):
+                    p.unlink(missing_ok=True)
 
     @staticmethod
     def _concat(parts: list[Path], final: Path) -> int:

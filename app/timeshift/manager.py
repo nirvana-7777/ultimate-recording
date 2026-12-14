@@ -7,6 +7,7 @@ import uuid
 from ..backend_client import BackendClient
 from ..config import Settings
 from ..errors import ApiError
+from ..metrics import METRICS
 from .dash import DashMirror
 from .fetch import Fetcher
 from .hls import HlsMirror
@@ -112,6 +113,7 @@ class SessionManager:
                     raise
                 raise ApiError(502, "origin_unavailable", str(e)) from e
             s.touch(client_id)
+            METRICS.inc("ur_sessions_created_total")
             self.sessions[sid] = s
             self._by_key[key] = sid
             return s, client_id, True

@@ -2,7 +2,9 @@ import os
 import shutil
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse
+
+from .. import metrics
 
 router = APIRouter()
 VERSION = "0.1.0"
@@ -22,3 +24,8 @@ async def health(request: Request):
     body = {"status": "ok" if ok else "error", "version": VERSION, "volumes": vols,
             "sessions": len(request.app.state.manager.sessions)}
     return JSONResponse(body, status_code=200 if ok else 503)
+
+
+@router.get("/metrics")
+async def prometheus(request: Request):
+    return PlainTextResponse(metrics.render(request.app), media_type="text/plain; version=0.0.4")

@@ -56,6 +56,13 @@ async def delete_recording(rid: str, request: Request):
     return Response(status_code=204)
 
 
+@router.get("/{rid}/index.m3u8")
+async def index(rid: str, request: Request):
+    """HLS-Playlist mit Byte-Ranges über file.ts: Seek und Wiedergabe im Browser (Shaka/hls.js)."""
+    text = await request.app.state.recordings.index_playlist(rid)
+    return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-cache"})
+
+
 @router.get("/{rid}/file.ts")
 async def file(rid: str, request: Request):
     row = request.app.state.recordings.get(rid)

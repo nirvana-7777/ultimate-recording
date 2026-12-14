@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
 from ..errors import ApiError
+from ..metrics import METRICS
 from .session import Segment, Session
 
 NS = "urn:mpeg:dash:schema:mpd:2011"
@@ -304,9 +305,11 @@ class DashMirror:
                 if isinstance(data, asyncio.CancelledError):
                     raise data
                 s.segments_skipped += 1
+                METRICS.inc("ur_segments_skipped_total", fmt="dash")
                 continue
             seg = Segment(key=f"{lp.idx}_{t}", duration=d / ts, ext=tp.ext, t=t, d=d)
             seg.size = await s.store.write(s.id, tid, seg.filename, data)
+            METRICS.inc("ur_segments_mirrored_total", fmt="dash")
             tp.segs.append(seg)
             self.seg_hint = max(1.0, seg.duration)
         tp.last_end = max(t + d for t, d, _ in new)
