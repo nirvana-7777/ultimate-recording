@@ -46,7 +46,7 @@ async def env(tmp_path):
         timeshift_grace_s=1, viewer_timeout_s=1, timeshift_default_window_s=3600,
         timeshift_max_sessions=3, origin_dead_s=30, cors_origins="*",
         converter_token="conv", catchup_delay_s=0, catchup_poll_s=0.1, catchup_safety_s=0,
-        catchup_window_s=7200, max_parallel_recordings=2, min_free_bytes=1,
+        max_parallel_recordings=2, min_free_bytes=1,
         padding_start_s=0, padding_end_s=0, live_reconnect_s=0.1, live_giveup_s=60)
     e.app = create_app(e.settings)
     async with e.app.router.lifespan_context(e.app):

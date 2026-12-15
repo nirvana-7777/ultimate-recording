@@ -58,7 +58,7 @@ Aufnahmen nach Status, gespiegelte/übersprungene Segmente, Origin-Fehler, beend
 beim Anlegen mit `409 capture_conflict` abgelehnt, der früher angelegte gewinnt. Mehrere Timer auf demselben Sender zählen einmal.
 
 - Statuswechsel: live `scheduled → recording → finalizing → done`, Catchup `waiting_catchup → downloading → done`, sonst `failed` mit Grund.
-  Catchup-Fenster = `timeshift_seconds` des Backends, sonst `UR_CATCHUP_WINDOW_S`.
+  Catchup-Fenster = `catchup_window_s` des Timers (der Client schickt `catchup_hours * 3600` des Kanals laut Backend mit). Fehlt es oder ist es 0, gibt es für den Kanal kein Catchup (`auto` nimmt dann live).
 - Abgebrochene oder ungültige Downloads (kein ganzzahliges 188-Byte-TS mit Sync-Byte) werden bis zu `UR_RECORDING_RETRIES`-mal
   neu gestartet, `.part`-Dateien bleiben nie liegen. Dauerhafte Fehler (Widevine, falsches Converter-Token, Platte voll) enden sofort.
 - Beim Anlegen abgelehnt (409): Widevine/PlayReady, Sendung länger als das Fenster (`catchup_not_possible`), schon außerhalb
@@ -109,7 +109,6 @@ GET    /health   GET /metrics
 | `UR_DEBUG_DUMP_DIR` | leer | legt Origin-Manifeste (Tokens geschwärzt) zur Analyse ab |
 | `UR_CONVERTER_TOKEN` | leer | Bearer-Token des hls-converter (`MPEGTS_AUTH_TOKEN`) |
 | `UR_CATCHUP_DELAY_S` / `UR_CATCHUP_POLL_S` / `UR_CATCHUP_SAFETY_S` | 120 / 60 / 600 | Wartezeit nach Sendungsende / Abstand der Versuche / Reserve zum Fensterende |
-| `UR_CATCHUP_WINDOW_S` | 7200 | Catchup-Fenster, wenn das Backend keins meldet |
 | `UR_MAX_PARALLEL_RECORDINGS` | 2 | gleichzeitige Downloads (zum Limit des Converters passend wählen) |
 | `UR_RECORDING_RETRIES` | 3 | Versuche bei abgebrochenem Download |
 | `UR_FAILED_KEEP_DAYS` / `UR_RECORDINGS_KEEP_DAYS` | 7 / 0 | Aufbewahrung fehlgeschlagener Einträge / fertiger Aufnahmen (0 = nie löschen) |

@@ -24,7 +24,7 @@ async def post(env, channel="c1", start=None, end=None, **extra):
     if start is None:
         start, end = event()
     body = {"provider": "p", "channel_id": channel, "start": start, "end": end,
-            "epg_id": "prog-123", "title": "Tatort: Münster", **extra}
+            "epg_id": "prog-123", "title": "Tatort: Münster", "catchup_window_s": 7200, **extra}
     return await env.client.post("/api/v1/recordings", json=body)
 
 
@@ -118,9 +118,9 @@ async def test_wrong_converter_token_fails_permanently(env):
 async def test_deadline_ends_the_waiting(env):
     env.origin.add_hls("c1")
     now = int(time.time())
-    env.backend.timeshift["c1"] = 3003                             # Frist = start + 3003 = in ~3 s
     env.converter.default = "404"
-    rid = (await post(env, start=now - 3000, end=now - 2990)).json()["id"]
+    # Frist = start + 3003 = in ~3 s
+    rid = (await post(env, start=now - 3000, end=now - 2990, catchup_window_s=3003)).json()["id"]
     done = await finished(env, rid, timeout=10)
     assert done["status"] == "failed"
     assert done["reason"].startswith("catchup_unavailable") and "404" in done["reason"]

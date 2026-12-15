@@ -180,7 +180,7 @@ class RecordingManager:
     # ---- Planung --------------------------------------------------------
     async def plan(self, provider: str, channel_id: str, start: int, end: int, *, country: str | None = None,
                    mode: str = "auto", padding_start: int | None = None, padding_end: int | None = None,
-                   catchup_enabled: bool | None = None) -> Plan:
+                   catchup_enabled: bool | None = None, catchup_window_s: int | None = None) -> Plan:
         if mode not in ("auto", "catchup", "live"):
             raise ApiError(422, "invalid_mode", f"unbekannter Modus {mode!r}")
         if end <= start:
@@ -191,13 +191,17 @@ class RecordingManager:
         now = self.clock()
         ps = self.s.padding_start_s if padding_start is None else max(0, int(padding_start))
         pe = self.s.padding_end_s if padding_end is None else max(0, int(padding_end))
-        window = info.timeshift_seconds or self.s.catchup_window_s
+        # Catchup-Fenster = catchup_hours des Kanals laut Backend (vom Client als Sekunden mitgeschickt). Kein Fenster
+        # oder 0 heißt: kein Catchup. Das Timeshift-Fenster (timeshift_seconds) ist der Live-DVR-Puffer, nicht Catchup.
+        window = max(0, int(catchup_window_s or 0))
         s = self.s
 
         def catchup_error() -> ApiError | None:
             if not info.ts_catchup_template:
                 return ApiError(409, "converter_not_configured",
                                 "Backend liefert keine TS-Catchup-URL (TS_PROXY_URL im Backend setzen)")
+            if window <= 0:
+                return ApiError(409, "catchup_not_available", "Für diesen Kanal meldet das Backend kein Catchup")
             if catchup_enabled is False:
                 return ApiError(409, "catchup_not_available", "Die Sendung ist nicht für Catchup freigegeben")
             if (end - start) + s.catchup_delay_s + s.catchup_safety_s > window:
@@ -255,13 +259,14 @@ class RecordingManager:
                      epg_id: str | None = None, epg_event_id: str | None = None, ultimate_epg_id: str | None = None,
                      title: str | None = None, mode: str = "auto", padding_start: int | None = None,
                      padding_end: int | None = None, catchup_enabled: bool | None = None,
-                     thumbnail: str | None = None) -> tuple[dict, bool]:
+                     catchup_window_s: int | None = None, thumbnail: str | None = None) -> tuple[dict, bool]:
         if end > start:
             existing = self.db.find(provider, channel_id, start, end)
             if existing:
                 return existing, False
         plan = await self.plan(provider, channel_id, start, end, country=country, mode=mode,
-                               padding_start=padding_start, padding_end=padding_end, catchup_enabled=catchup_enabled)
+                               padding_start=padding_start, padding_end=padding_end, catchup_enabled=catchup_enabled,
+                               catchup_window_s=catchup_window_s)
         if plan.mode == "live":
             self._check_capture_conflict(provider, channel_id, plan.ready_at, plan.deadline)
         rid = uuid.uuid4().hex[:12]

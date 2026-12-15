@@ -16,12 +16,12 @@ def t0():
 
 
 async def make(env, start, end, channel="c1", **extra):
-    body = {"provider": "p", "channel_id": channel, "start": start, "end": end, "title": "Live Test", **extra}
+    body = {"provider": "p", "channel_id": channel, "start": start, "end": end, "title": "Live Test", "catchup_window_s": 7200, **extra}
     return await env.client.post("/api/v1/timers", json=body)
 
 
 async def plan(env, **q):
-    return await env.client.get("/api/v1/timers/plan", params={"provider": "p", "channel_id": "c1", **q})
+    return await env.client.get("/api/v1/timers/plan", params={"provider": "p", "channel_id": "c1", "catchup_window_s": 7200, **q})
 
 
 async def status(env, rid):
@@ -246,3 +246,23 @@ async def test_thumbnail_must_be_http_url(env):
         r = await make(env, n + 3600, n + 5400, thumbnail=bad)
         assert (r.status_code, r.json()["error"]["code"]) == (422, "invalid_thumbnail")
     assert (await env.client.get("/api/v1/timers")).json() == []
+
+
+async def test_plan_uses_channel_catchup_window_not_timeshift(env):
+    env.origin.add_hls("c1")
+    env.backend.timeshift["c1"] = 600                        # Live-DVR-Puffer: darf das Catchup-Fenster nicht bestimmen
+    n = int(time.time())
+    start, end = n - 5 * 3600, n - 4 * 3600                  # 5 h alt: ausserhalb des Standardfensters (2 h)
+    assert (await plan(env, start=start, end=end, mode="catchup")).status_code == 409
+    r = await plan(env, start=start, end=end, mode="catchup", catchup_window_s=24 * 3600)
+    assert r.status_code == 200 and r.json()["window_s"] == 24 * 3600
+
+
+async def test_no_catchup_window_means_no_catchup(env):
+    env.origin.add_hls("c1")
+    n = int(time.time())
+    start, end = n + 600, n + 1200
+    r = await plan(env, start=start, end=end, mode="catchup", catchup_window_s=0)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "catchup_not_available"
+    r = await plan(env, start=start, end=end, catchup_window_s=0)          # auto: ohne Fenster live
+    assert r.status_code == 200 and r.json()["mode"] == "live"

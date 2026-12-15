@@ -42,7 +42,6 @@ class Settings(BaseSettings):
     catchup_delay_s: int = 120                # Wartezeit nach Sendungsende bis zum ersten Versuch
     catchup_poll_s: float = 60.0              # Abstand der Wiederholungen
     catchup_safety_s: int = 600               # Reserve zum Ende des Catchup-Fensters
-    catchup_window_s: int = 7200              # Fenster, wenn das Backend keins meldet
     max_parallel_recordings: int = 2
     # Live-Capture (M3)
     padding_start_s: int = 120                # Standard-Vorlauf (nur live)

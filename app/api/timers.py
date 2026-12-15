@@ -9,11 +9,12 @@ router = APIRouter(prefix="/api/v1/timers")
 @router.get("/plan")
 async def plan(request: Request, provider: str, channel_id: str, start: int, end: int, mode: str = "auto",
                country: str | None = None, padding_start: int | None = None, padding_end: int | None = None,
-               catchup_enabled: bool | None = None):
+               catchup_enabled: bool | None = None, catchup_window_s: int | None = None):
     """Was würde ein Timer mit diesen Angaben tun? Zeigt Modus, Grund und Zeiten, ohne etwas anzulegen."""
     p = await request.app.state.recordings.plan(
         provider, channel_id, start, end, country=country, mode=mode, padding_start=padding_start,
-        padding_end=padding_end, catchup_enabled=catchup_enabled)
+        padding_end=padding_end, catchup_enabled=catchup_enabled,
+        catchup_window_s=catchup_window_s)
     return {"mode": p.mode, "requested_mode": p.requested, "reason": p.reason, "ready_at": p.ready_at,
             "deadline": p.deadline, "window_s": p.window_s, "padding_start": p.padding_start,
             "padding_end": p.padding_end}
